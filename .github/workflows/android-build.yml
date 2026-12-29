@@ -22,7 +22,7 @@ jobs:
           path: upstream
           submodules: recursive
 
-      - name: Apply Zapret Mobile branding and adaptive strategy control
+      - name: Apply Zapret Mobile branding, diagnostics and boot start
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -102,10 +102,69 @@ jobs:
               source = source.replace(anchor, insertion + anchor, 1)
           activity_path.write_text(source)
 
+          # Add opt-in boot start and a truthful service-state diagnostic.
+          settings_path = root / "app/src/main/res/xml/main_settings.xml"
+          settings = ET.parse(settings_path)
+          settings_root = settings.getroot()
+          android = "{http://schemas.android.com/apk/res/android}"
+          category = next((x for x in settings_root if x.tag.endswith("PreferenceCategory") and x.attrib.get(android + "title") == "@string/general_category"), None)
+          if category is None:
+              raise SystemExit("General settings category not found")
+          if not any(x.attrib.get(android + "key") == "zapret_auto_start" for x in settings_root.iter()):
+              ET.SubElement(category, "SwitchPreference", {
+                  android + "key": "zapret_auto_start",
+                  android + "title": "@string/auto_start_title",
+                  android + "summary": "@string/auto_start_summary",
+                  android + "defaultValue": "false",
+              })
+          settings.write(settings_path, encoding="utf-8", xml_declaration=True)
+
+          manifest_path = root / "app/src/main/AndroidManifest.xml"
+          manifest = ET.parse(manifest_path)
+          manifest_root = manifest.getroot()
+          if not any(x.attrib.get(android + "name") == "android.permission.RECEIVE_BOOT_COMPLETED" for x in manifest_root.findall("uses-permission")):
+              ET.SubElement(manifest_root, "uses-permission", {android + "name": "android.permission.RECEIVE_BOOT_COMPLETED"})
+          app = manifest_root.find("application")
+          if not any(x.attrib.get(android + "name") == ".services.BootStartReceiver" for x in app.findall("receiver")):
+              receiver = ET.SubElement(app, "receiver", {android + "name": ".services.BootStartReceiver", android + "enabled": "true", android + "exported": "false"})
+              filt = ET.SubElement(receiver, "intent-filter")
+              ET.SubElement(filt, "action", {android + "name": "android.intent.action.BOOT_COMPLETED"})
+          manifest.write(manifest_path, encoding="utf-8", xml_declaration=True)
+
+          receiver_path = root / "app/src/main/java/io/github/dovecoteescapee/byedpi/services/BootStartReceiver.kt"
+          receiver_path.write_text('''package io.github.dovecoteescapee.byedpi.services
+
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.net.VpnService
+          import android.util.Log
+          import io.github.dovecoteescapee.byedpi.utility.getPreferences
+          import io.github.dovecoteescapee.byedpi.utility.mode
+          import io.github.dovecoteescapee.byedpi.data.Mode
+
+          class BootStartReceiver : BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent?) {
+                  if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
+                  val preferences = context.getPreferences()
+                  if (!preferences.getBoolean("zapret_auto_start", false)) return
+                  if (preferences.mode() == Mode.VPN && VpnService.prepare(context) != null) {
+                      Log.i("ZapretMobile", "Auto-start skipped: VPN permission needs user approval")
+                      return
+                  }
+                  try {
+                      ServiceManager.start(context, preferences.mode())
+                  } catch (error: Exception) {
+                      Log.e("ZapretMobile", "Auto-start failed", error)
+                  }
+              }
+          }
+          ''')
+
           gradle_path = root / "app/build.gradle.kts"
           gradle = gradle_path.read_text()
-          gradle = gradle.replace("versionCode = 10", "versionCode = 11")
-          gradle = gradle.replace('versionName = "1.2.0"', 'versionName = "0.2.0"')
+          gradle = gradle.replace("versionCode = 10", "versionCode = 12")
+          gradle = gradle.replace('versionName = "1.2.0"', 'versionName = "0.3.0"')
           gradle_path.write_text(gradle)
           PY
 
@@ -149,8 +208,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.${{ github.run_number }}
-          name: Zapret Mobile v0.2.${{ github.run_number }}
+          tag_name: v0.3.${{ github.run_number }}
+          name: Zapret Mobile v0.3.${{ github.run_number }}
           body: |
             ## Added
             - Added one-tap adaptive strategy mode in the app menu.
