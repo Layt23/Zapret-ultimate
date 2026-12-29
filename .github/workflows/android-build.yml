@@ -262,5 +262,5 @@ jobs:
             - Both APKs are signed with the Android debug certificate for direct installation. This is suitable for sideloading, not a Google Play production signing key.
           files: |
             upstream/app/build/outputs/apk/debug/app-debug.apk
-            upstream/app/build/outputs/apk/release/app-release-unsigned.apk
+            upstream/app/build/outputs/apk/release/app-release.apk
           fail_on_unmatched_files: true
