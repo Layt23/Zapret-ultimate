@@ -39,6 +39,11 @@ jobs:
               "auto_strategy_reset": "Default ByeDPI settings restored",
               "auto_strategy_menu": "Enable adaptive strategy",
               "auto_strategy_reset_menu": "Restore default strategy",
+              "auto_start_title": "Start protection after reboot",
+              "auto_start_summary": "Starts the selected mode after Android restarts. VPN permission must already be granted.",
+              "diagnostics_menu": "Connection status",
+              "diagnostics_running": "Protection service is running",
+              "diagnostics_stopped": "Protection service is stopped",
           }
           for key, value in values.items():
               node = strings.find(f"string[@name='{key}']")
@@ -63,6 +68,13 @@ jobs:
                   android + "id": "@+id/action_reset_strategy",
                   android + "orderInCategory": "4",
                   android + "title": "@string/auto_strategy_reset_menu",
+                  "{http://schemas.android.com/apk/res-auto}showAsAction": "never",
+              })
+          if not any(x.attrib.get(android + "id") == "@+id/action_diagnostics" for x in menu_root):
+              ET.SubElement(menu_root, "item", {
+                  android + "id": "@+id/action_diagnostics",
+                  android + "orderInCategory": "5",
+                  android + "title": "@string/diagnostics_menu",
                   "{http://schemas.android.com/apk/res-auto}showAsAction": "never",
               })
           menu.write(menu_path, encoding="utf-8", xml_declaration=True)
@@ -100,6 +112,20 @@ jobs:
               if anchor not in source:
                   raise SystemExit("MainActivity menu insertion point not found")
               source = source.replace(anchor, insertion + anchor, 1)
+          if "R.id.action_diagnostics ->" not in source:
+              diagnostic = """            R.id.action_diagnostics -> {
+                  val (currentStatus, currentMode) = appStatus
+                  val message = if (currentStatus == AppStatus.Running) {
+                      getString(R.string.diagnostics_running) + " (" + currentMode.name + ")"
+                  } else {
+                      getString(R.string.diagnostics_stopped)
+                  }
+                  Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                  true
+              }
+
+          """
+              source = source.replace(anchor, diagnostic + anchor, 1)
           activity_path.write_text(source)
 
           # Add opt-in boot start and a truthful service-state diagnostic.
