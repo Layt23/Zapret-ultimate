@@ -28,6 +28,9 @@ jobs:
           from pathlib import Path
           import xml.etree.ElementTree as ET
 
+          ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+          ET.register_namespace("app", "http://schemas.android.com/apk/res-auto")
+
           root = Path("upstream")
           strings_path = root / "app/src/main/res/values/strings.xml"
           tree = ET.parse(strings_path)
