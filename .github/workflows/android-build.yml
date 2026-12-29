@@ -1,0 +1,78 @@
+name: Android build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Zapret Mobile
+        uses: actions/checkout@v4
+      - name: Checkout ByeDPIAndroid source
+        uses: actions/checkout@v4
+        with:
+          repository: dovecoteescapee/ByeDPIAndroid
+          ref: master
+          path: upstream
+          submodules: recursive
+      - name: Apply Zapret Mobile branding
+        run: |
+          sed -i 's/<string name="app_name">ByeDPI<\//<string name="app_name">Zapret Mobile<\//' upstream/app/src/main/res/values/strings.xml
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install NDK and CMake
+        run: sdkmanager "ndk;26.1.10909125" "cmake;3.22.1"
+      - name: Make Gradle wrapper executable
+        working-directory: upstream
+        run: chmod +x ./gradlew
+      - name: Run unit tests
+        working-directory: upstream
+        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Build debug and release APKs
+        working-directory: upstream
+        run: ./gradlew --no-daemon assembleDebug assembleRelease
+      - name: Verify APK archives
+        working-directory: upstream
+        run: |
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+          unzip -t app/build/outputs/apk/debug/app-debug.apk
+          unzip -t app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zapret-mobile-apk
+          path: |
+            upstream/app/build/outputs/apk/debug/app-debug.apk
+            upstream/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.${{ github.run_number }}
+          name: Zapret Mobile v0.1.${{ github.run_number }}
+          body: |
+            Первый автоматизированный CI-релиз Zapret Mobile.
+
+            - Сборка на основе upstream ByeDPIAndroid.
+            - Добавлено имя приложения Zapret Mobile.
+            - Проверены unit-тесты и целостность APK архивов.
+            - Debug APK и unsigned release APK приложены к релизу.
+
+            Примечание: это DPI bypass, а не удалённый VPN. Автоматический подбор стратегий пока не реализован.
+          files: |
+            upstream/app/build/outputs/apk/debug/app-debug.apk
+            upstream/app/build/outputs/apk/release/app-release-unsigned.apk
+          fail_on_unmatched_files: true
