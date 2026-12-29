@@ -14,16 +14,101 @@ jobs:
     steps:
       - name: Checkout Zapret Mobile
         uses: actions/checkout@v4
-      - name: Checkout ByeDPIAndroid source
+      - name: Checkout pinned ByeDPIAndroid source
         uses: actions/checkout@v4
         with:
           repository: dovecoteescapee/ByeDPIAndroid
-          ref: master
+          ref: 43db0955de687d43f9473374dc7c5548eaa55359
           path: upstream
           submodules: recursive
-      - name: Apply Zapret Mobile branding
+
+      - name: Apply Zapret Mobile branding and adaptive strategy control
         run: |
-          sed -i 's/<string name="app_name">ByeDPI<\//<string name="app_name">Zapret Mobile<\//' upstream/app/src/main/res/values/strings.xml
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          root = Path("upstream")
+          strings_path = root / "app/src/main/res/values/strings.xml"
+          tree = ET.parse(strings_path)
+          strings = tree.getroot()
+          values = {
+              "app_name": "Zapret Mobile",
+              "notification_title": "Zapret Mobile",
+              "auto_strategy_enabled": "Adaptive strategy enabled",
+              "auto_strategy_reset": "Default ByeDPI settings restored",
+              "auto_strategy_menu": "Enable adaptive strategy",
+              "auto_strategy_reset_menu": "Restore default strategy",
+          }
+          for key, value in values.items():
+              node = strings.find(f"string[@name='{key}']")
+              if node is None:
+                  node = ET.SubElement(strings, "string", {"name": key})
+              node.text = value
+          tree.write(strings_path, encoding="utf-8", xml_declaration=True)
+
+          menu_path = root / "app/src/main/res/menu/menu_main.xml"
+          menu = ET.parse(menu_path)
+          menu_root = menu.getroot()
+          android = "{http://schemas.android.com/apk/res/android}"
+          if not any(x.attrib.get(android + "id") == "@+id/action_auto_strategy" for x in menu_root):
+              ET.SubElement(menu_root, "item", {
+                  android + "id": "@+id/action_auto_strategy",
+                  android + "orderInCategory": "3",
+                  android + "title": "@string/auto_strategy_menu",
+                  "{http://schemas.android.com/apk/res-auto}showAsAction": "never",
+              })
+          if not any(x.attrib.get(android + "id") == "@+id/action_reset_strategy" for x in menu_root):
+              ET.SubElement(menu_root, "item", {
+                  android + "id": "@+id/action_reset_strategy",
+                  android + "orderInCategory": "4",
+                  android + "title": "@string/auto_strategy_reset_menu",
+                  "{http://schemas.android.com/apk/res-auto}showAsAction": "never",
+              })
+          menu.write(menu_path, encoding="utf-8", xml_declaration=True)
+
+          activity_path = root / "app/src/main/java/io/github/dovecoteescapee/byedpi/activities/MainActivity.kt"
+          source = activity_path.read_text()
+          anchor = '''            R.id.action_save_logs -> {'''
+          insertion = '''            R.id.action_auto_strategy -> {
+                  if (status == AppStatus.Running) {
+                      Toast.makeText(this, R.string.settings_unavailable, Toast.LENGTH_SHORT).show()
+                  } else {
+                      getPreferences().edit()
+                          .putBoolean("byedpi_enable_cmd_settings", true)
+                          .putString("byedpi_cmd_args", "--disorder 1 --auto=torst --timeout 3 --tlsrec 1+s")
+                          .apply()
+                      Toast.makeText(this, R.string.auto_strategy_enabled, Toast.LENGTH_LONG).show()
+                  }
+                  true
+              }
+
+              R.id.action_reset_strategy -> {
+                  if (status == AppStatus.Running) {
+                      Toast.makeText(this, R.string.settings_unavailable, Toast.LENGTH_SHORT).show()
+                  } else {
+                      getPreferences().edit()
+                          .putBoolean("byedpi_enable_cmd_settings", false)
+                          .apply()
+                      Toast.makeText(this, R.string.auto_strategy_reset, Toast.LENGTH_SHORT).show()
+                  }
+                  true
+              }
+
+          '''
+          if "R.id.action_auto_strategy ->" not in source:
+              if anchor not in source:
+                  raise SystemExit("MainActivity menu insertion point not found")
+              source = source.replace(anchor, insertion + anchor, 1)
+          activity_path.write_text(source)
+
+          gradle_path = root / "app/build.gradle.kts"
+          gradle = gradle_path.read_text()
+          gradle = gradle.replace("versionCode = 10", "versionCode = 11")
+          gradle = gradle.replace('versionName = "1.2.0"', 'versionName = "0.2.0"')
+          gradle_path.write_text(gradle)
+          PY
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
@@ -51,10 +136,11 @@ jobs:
           test -s app/build/outputs/apk/release/app-release-unsigned.apk
           unzip -t app/build/outputs/apk/debug/app-debug.apk
           unzip -t app/build/outputs/apk/release/app-release-unsigned.apk
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -q "application-label:'Zapret Mobile'"
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: zapret-mobile-apk
+          name: zapret-mobile-v0.2.0
           path: |
             upstream/app/build/outputs/apk/debug/app-debug.apk
             upstream/app/build/outputs/apk/release/app-release-unsigned.apk
@@ -63,17 +149,19 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.${{ github.run_number }}
-          name: Zapret Mobile v0.1.${{ github.run_number }}
+          tag_name: v0.2.${{ github.run_number }}
+          name: Zapret Mobile v0.2.${{ github.run_number }}
           body: |
-            Первый автоматизированный CI-релиз Zapret Mobile.
+            ## Added
+            - Added one-tap adaptive strategy mode in the app menu.
+            - Uses ByeDPI's built-in per-connection fallback: starts with disorder and applies TLS record splitting after a timeout/reset signal.
+            - Added an option to restore the normal UI settings mode.
+            - Pinned the upstream Android source revision for reproducible builds.
 
-            - Сборка на основе upstream ByeDPIAndroid.
-            - Добавлено имя приложения Zapret Mobile.
-            - Проверены unit-тесты и целостность APK архивов.
-            - Debug APK и unsigned release APK приложены к релизу.
-
-            Примечание: это DPI bypass, а не удалённый VPN. Автоматический подбор стратегий пока не реализован.
+            ## Notes
+            - This is a local DPI-bypass proxy/VPN mode, not a remote VPN service.
+            - Adaptive fallback is based on ByeDPI's built-in connection error signals; it does not claim to measure every website or guarantee access.
+            - Debug APK is installable. Release APK is unsigned.
           files: |
             upstream/app/build/outputs/apk/debug/app-debug.apk
             upstream/app/build/outputs/apk/release/app-release-unsigned.apk
