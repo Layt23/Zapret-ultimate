@@ -15,3 +15,5 @@ GitHub Actions собирает проект из upstream-исходников 
 
 ## Лицензия
 Upstream ByeDPIAndroid распространяется под GNU GPL v3. Сохраняйте LICENSE и уведомления об авторских правах при распространении производных сборок.
+
+CI workflow: `.github/workflows/android-build.yml`.
