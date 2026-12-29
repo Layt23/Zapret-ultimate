@@ -194,6 +194,12 @@ jobs:
           gradle = gradle_path.read_text()
           gradle = gradle.replace("versionCode = 10", "versionCode = 12")
           gradle = gradle.replace('versionName = "1.2.0"', 'versionName = "0.3.0"')
+          release_block = '        release {\n            buildConfigField'
+          signed_release_block = '        release {\n            signingConfig = signingConfigs.getByName("debug")\n            buildConfigField'
+          if "signingConfig = signingConfigs.getByName(\"debug\")" not in gradle:
+              if release_block not in gradle:
+                  raise SystemExit("Release build type block not found")
+              gradle = gradle.replace(release_block, signed_release_block, 1)
           gradle_path.write_text(gradle)
           PY
 
@@ -221,17 +227,20 @@ jobs:
         working-directory: upstream
         run: |
           test -s app/build/outputs/apk/debug/app-debug.apk
-          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s app/build/outputs/apk/release/app-release.apk
           unzip -t app/build/outputs/apk/debug/app-debug.apk
-          unzip -t app/build/outputs/apk/release/app-release-unsigned.apk
+          unzip -t app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
           "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -q "application-label:'Zapret Mobile'"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging app/build/outputs/apk/release/app-release.apk | grep -q "application-label:'Zapret Mobile'"
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: zapret-mobile-v0.2.0
+          name: zapret-mobile-v0.3
           path: |
             upstream/app/build/outputs/apk/debug/app-debug.apk
-            upstream/app/build/outputs/apk/release/app-release-unsigned.apk
+            upstream/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30
       - name: Publish GitHub Release
@@ -241,15 +250,16 @@ jobs:
           name: Zapret Mobile v0.3.${{ github.run_number }}
           body: |
             ## Added
-            - Added one-tap adaptive strategy mode in the app menu.
-            - Uses ByeDPI's built-in per-connection fallback: starts with disorder and applies TLS record splitting after a timeout/reset signal.
-            - Added an option to restore the normal UI settings mode.
+            - Added one-tap adaptive strategy mode in the app menu, with an option to restore the default settings.
+            - Added connection-status diagnostics for the running/stopped protection service.
+            - Added optional start-after-reboot setting; VPN auto-start is skipped until Android VPN permission has been granted.
+            - Added APK signing and signature verification for both installable APK variants.
             - Pinned the upstream Android source revision for reproducible builds.
 
             ## Notes
             - This is a local DPI-bypass proxy/VPN mode, not a remote VPN service.
-            - Adaptive fallback is based on ByeDPI's built-in connection error signals; it does not claim to measure every website or guarantee access.
-            - Debug APK is installable. Release APK is unsigned.
+            - Adaptive fallback uses ByeDPI's built-in connection error signals; it does not check every website or guarantee access.
+            - Both APKs are signed with the Android debug certificate for direct installation. This is suitable for sideloading, not a Google Play production signing key.
           files: |
             upstream/app/build/outputs/apk/debug/app-debug.apk
             upstream/app/build/outputs/apk/release/app-release-unsigned.apk
